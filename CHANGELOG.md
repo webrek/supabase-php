@@ -9,6 +9,23 @@ backward-compatible features and patch releases contain fixes.
 
 ## [Unreleased]
 
+### Fixed
+- Apply fractional Realtime read timeouts to the active WebSocket stream with
+  Phrity 3.x and 4.x. Updating Client configuration alone in Phrity 4 no longer
+  changes the timeout of an open stream, which could block polling and delay
+  heartbeats. The fix also covers preconnected clients supplied by a factory.
+
+### Changed
+- The optional Phrity transport supports `^3.5 || ^4.0`. Earlier 3.x releases
+  accept only integer timeouts. Composer now excludes unsupported Phrity
+  versions without making the WebSocket transport a required dependency.
+
+### Added
+- Real-socket regression tests for fractional timeouts, continued delivery,
+  control frames, EOF, heartbeats and bounded run loops.
+- A WebSocket compatibility matrix covering PHP 8.3-8.5 and Phrity 3.5.0,
+  3.7.0, 3.8.1, 4.0.0 and the latest resolvable 4.x release.
+
 ## [1.1.0] - 2026-09-19
 
 Server-side parity release: act as a user per request, verify tokens locally,

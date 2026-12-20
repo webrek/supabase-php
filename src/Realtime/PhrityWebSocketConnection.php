@@ -6,23 +6,28 @@ namespace Supabase\Realtime;
 
 use Supabase\Exception\RealtimeException;
 use WebSocket\Client;
+use WebSocket\Connection;
 use WebSocket\Exception\ConnectionTimeoutException;
 use WebSocket\Message\Close;
+use WebSocket\Message\Message;
 use WebSocket\Message\Text;
+use WebSocket\Middleware\Callback;
 use WebSocket\Middleware\PingResponder;
+use WebSocket\Middleware\ProcessStack;
 
 /**
  * WebSocketConnection adapter backed by phrity/websocket.
  *
  * Install the backing library with:
- *     composer require phrity/websocket
+ *     composer require 'phrity/websocket:^3.5 || ^4.0'
  *
  * Usage with RealtimeClient:
  *     new RealtimeClient(new PhrityWebSocketConnectionFactory(), ...);
  *
- * Read-timeout detection: phrity throws ConnectionTimeoutException when the
- * underlying PHP stream's timed_out metadata flag is set after setTimeout().
- * This adapter catches that exception and returns null.
+ * Requires phrity/websocket ^3.5 || ^4.0 for fractional read timeouts.
+ * A middleware applies each read budget to the active socket. In v4, changing
+ * Client's configuration alone does not update an already-connected stream.
+ * ConnectionTimeoutException means no message yet; connection errors propagate.
  */
 final class PhrityWebSocketConnection implements WebSocketConnection
 {
@@ -35,6 +40,9 @@ final class PhrityWebSocketConnection implements WebSocketConnection
     private readonly ?\Closure $clientFactory;
 
     private ?Client $client = null;
+
+    /** Monotonic deadline, set only while receive() is in progress. */
+    private ?float $receiveDeadline = null;
 
     /**
      * @param (\Closure(string, array<string, string>): Client)|null $clientFactory
@@ -53,7 +61,10 @@ final class PhrityWebSocketConnection implements WebSocketConnection
     public function connect(string $url, array $headers = []): void
     {
         if ($this->clientFactory !== null) {
-            $this->client = ($this->clientFactory)($url, $headers);
+            $client = ($this->clientFactory)($url, $headers);
+            $this->installReadTimeout($client);
+            $this->client = $client;
+
             return;
         }
 
@@ -64,6 +75,7 @@ final class PhrityWebSocketConnection implements WebSocketConnection
         }
 
         $client = new Client($url);
+        $this->installReadTimeout($client);
         $client->addMiddleware(new PingResponder());
 
         foreach ($headers as $name => $value) {
@@ -88,16 +100,16 @@ final class PhrityWebSocketConnection implements WebSocketConnection
     public function receive(float $timeoutSeconds): ?string
     {
         $client = $this->resolvedClient();
-        $deadline = microtime(true) + $timeoutSeconds;
+        $deadline = hrtime(true) / 1_000_000_000 + $timeoutSeconds;
 
         while (true) {
-            $remaining = $deadline - microtime(true);
+            $remaining = $deadline - hrtime(true) / 1_000_000_000;
 
             if ($remaining <= 0.0) {
                 return null;
             }
 
-            $client->setTimeout($remaining);
+            $this->receiveDeadline = $deadline;
 
             try {
                 $message = $client->receive();
@@ -108,6 +120,8 @@ final class PhrityWebSocketConnection implements WebSocketConnection
                     'WebSocket receive error: ' . $e->getMessage(),
                     previous: $e
                 );
+            } finally {
+                $this->receiveDeadline = null;
             }
 
             if ($message instanceof Text) {
@@ -155,6 +169,34 @@ final class PhrityWebSocketConnection implements WebSocketConnection
     public function isConnected(): bool
     {
         return $this->client !== null && $this->client->isConnected();
+    }
+
+    private function installReadTimeout(Client $client): void
+    {
+        // addMiddleware() also attaches to an existing connection, including
+        // clients supplied through the optional factory.
+        $client->addMiddleware(new Callback(
+            incoming: function (ProcessStack $stack, Connection $connection): Message {
+                if ($this->receiveDeadline !== null) {
+                    $remaining = $this->receiveDeadline - hrtime(true) / 1_000_000_000;
+                    if ($remaining <= 0.0) {
+                        throw new ConnectionTimeoutException();
+                    }
+
+                    if (method_exists($connection, 'getStream')) {
+                        // Public stream accessor in v3.7+ and v4.
+                        $connection->getStream()->setTimeout($remaining);
+                    } elseif (method_exists($connection, 'setTimeout')) {
+                        // v3.5-v3.6 propagate this setter to their live stream.
+                        $connection->setTimeout($remaining);
+                    } else {
+                        throw new RealtimeException('Unsupported phrity/websocket timeout API.');
+                    }
+                }
+
+                return $stack->handleIncoming();
+            },
+        ));
     }
 
     private function resolvedClient(): Client
