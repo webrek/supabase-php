@@ -140,8 +140,7 @@ test('a remote Close frame remains an error with its reason', function (): void 
 test('poll sends a due heartbeat after an idle receive timeout', function (): void {
     $server = new LoopbackWebSocketServer();
     $conn = new PhrityWebSocketConnection();
-    $factory = new class ($conn) implements WebSocketConnectionFactory
-    {
+    $factory = new class ($conn) implements WebSocketConnectionFactory {
         public function __construct(private readonly WebSocketConnection $conn)
         {
         }
