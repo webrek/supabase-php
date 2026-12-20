@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Supabase\Realtime;
 
+use Phrity\Net\SocketStream;
 use Supabase\Exception\RealtimeException;
 use WebSocket\Client;
 use WebSocket\Connection;
@@ -183,20 +184,38 @@ final class PhrityWebSocketConnection implements WebSocketConnection
                         throw new ConnectionTimeoutException();
                     }
 
-                    if (method_exists($connection, 'getStream')) {
-                        // Public stream accessor in v3.7+ and v4.
-                        $connection->getStream()->setTimeout($remaining);
-                    } elseif (method_exists($connection, 'setTimeout')) {
-                        // v3.5-v3.6 propagate this setter to their live stream.
-                        $connection->setTimeout($remaining);
-                    } else {
-                        throw new RealtimeException('Unsupported phrity/websocket timeout API.');
-                    }
+                    $this->applyReadTimeout($connection, $remaining);
                 }
 
                 return $stack->handleIncoming();
             },
         ));
+    }
+
+    /**
+     * Phrity exposes different timeout APIs across the supported versions.
+     * Accept object here so analysis against one installed version does not
+     * discard the capability check needed by another supported version.
+     */
+    private function applyReadTimeout(object $connection, float $timeoutSeconds): void
+    {
+        if (method_exists($connection, 'getStream')) {
+            // Public stream accessor in v3.7+ and v4.
+            $stream = $connection->getStream();
+            if (!$stream instanceof SocketStream) {
+                throw new RealtimeException('Unsupported phrity/websocket stream.');
+            }
+            $stream->setTimeout($timeoutSeconds);
+            return;
+        }
+
+        if (method_exists($connection, 'setTimeout')) {
+            // v3.5-v3.6 propagate this setter to their live stream.
+            $connection->setTimeout($timeoutSeconds);
+            return;
+        }
+
+        throw new RealtimeException('Unsupported phrity/websocket timeout API.');
     }
 
     private function resolvedClient(): Client

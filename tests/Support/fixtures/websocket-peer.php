@@ -15,10 +15,13 @@ function emitEvent(array $event): void
 /** @param resource $peer */
 function sendFrame($peer, int $opcode, string $payload): void
 {
+    if ($opcode < 0 || $opcode > 15) {
+        throw new RuntimeException('Fixture opcodes must fit the four-bit opcode field.');
+    }
     if (strlen($payload) > 125) {
         throw new RuntimeException('Fixture frames must fit the short payload format.');
     }
-    $bytes = chr(0x80 | $opcode) . chr(strlen($payload)) . $payload;
+    $bytes = chr(0x80 + $opcode) . chr(strlen($payload)) . $payload;
     while ($bytes !== '') {
         $written = fwrite($peer, $bytes);
         if ($written === false || $written === 0) {
