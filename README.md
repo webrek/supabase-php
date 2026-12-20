@@ -313,10 +313,15 @@ Calling `realtime()` without configuring a `webSocketFactory` throws a
 
 A concrete `WebSocketConnection` implementation backed by
 [phrity/websocket](https://github.com/sirn-se/websocket-php) is included in
-this package. Install the backing library and use it directly:
+this package. The adapter supports WebSocket **3.5+ within 3.x and 4.x**.
+Earlier 3.x versions only accept integer timeouts and cannot provide the
+fractional read budgets used by Realtime. The dependency remains optional;
+Composer rejects unsupported versions when it is installed.
+
+Install the backing library and use it directly:
 
 ```bash
-composer require phrity/websocket
+composer require 'phrity/websocket:^3.5 || ^4.0'
 ```
 
 ```php
@@ -333,7 +338,9 @@ $client = new Client('https://YOUR-PROJECT.supabase.co', 'YOUR-ANON-KEY', new Cl
 `PhrityWebSocketConnection` per `RealtimeClient`, handles the WebSocket
 handshake, adds headers, applies a read timeout on every `receive()` call, and
 auto-responds to WebSocket-level ping frames via phrity's `PingResponder`
-middleware.
+middleware. Read budgets are applied to the live socket, including when a
+preconnected Phrity client is supplied through the adapter's factory. An idle
+read timeout returns `null`; a remote close or transport failure remains an error.
 
 ## Auth (GoTrue)
 

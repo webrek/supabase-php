@@ -26,7 +26,8 @@ jobs:
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v3
         with:
-          version: latest
+          # Pin the v2 CLI: this workflow edits config.toml.
+          version: '2.122.1'
 
       - name: Install PHP dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
